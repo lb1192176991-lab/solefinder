@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { parseRobots, isAllowed } from './robots.js'
+import { parseRobots, isAllowed, isHtmlLike } from './robots.js'
 
 const privateHost = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:)/i
 
@@ -101,7 +101,17 @@ export function createFetcher(options = {}) {
     try {
       const res = await raw(new URL('/robots.txt', url.origin))
       if (res.status >= 200 && res.status < 300) {
-        robots = parseRobots(await readCapped(res, 512 * 1024), agent)
+        const text = await readCapped(res, 512 * 1024)
+        const contentType = (res.headers.get('content-type') || '').toLowerCase()
+        // HTML error pages and other non-plain-text payloads fall back to a
+        // restrictive policy instead of being parsed as robots rules.
+        if (contentType && !contentType.startsWith('text/plain')) {
+          robots = { rules: [{ allow: false, path: '/' }], delay: 0 }
+        } else if (isHtmlLike(text)) {
+          robots = { rules: [{ allow: false, path: '/' }], delay: 0 }
+        } else {
+          robots = parseRobots(text, agent)
+        }
       } else if (res.status >= 400 && res.status < 500) {
         robots = { rules: [], delay: 0 }
       } else {

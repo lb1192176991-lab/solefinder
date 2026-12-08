@@ -39,6 +39,23 @@ test('empty disallow allows everything', () => {
   assert.equal(isAllowed(robots, '/anything'), true)
 })
 
+test('parseRobots returns an empty policy instead of throwing on non-string input', () => {
+  assert.deepEqual(parseRobots(null, 'Bot'), { rules: [], delay: 0 })
+  assert.deepEqual(parseRobots(undefined, 'Bot'), { rules: [], delay: 0 })
+  assert.deepEqual(parseRobots(42, 'Bot'), { rules: [], delay: 0 })
+})
+
+test('parseRobots returns no rules for empty or comment-only payloads', () => {
+  assert.deepEqual(parseRobots('', 'Bot'), { rules: [], delay: 0 })
+  assert.deepEqual(parseRobots('\n\n  # only comments\n', 'Bot'), { rules: [], delay: 0 })
+})
+
+test('parseRobots ignores an HTML error page instead of parsing stray colons', () => {
+  const html = '<!DOCTYPE html>\n<html>\n<head><title>403 Forbidden</title></head>\n' +
+    '<body>href="http://example.com/x" content="text/html; charset=utf-8"</body>\n</html>'
+  assert.deepEqual(parseRobots(html, 'Bot'), { rules: [], delay: 0 })
+})
+
 const product = (extra = {}) => ({
   '@context': 'https://schema.org',
   '@type': 'Product',
@@ -87,6 +104,8 @@ let server
 let origin
 const hits = []
 let robotsStatus = 200
+let robotsType = null
+let robotsBody = null
 
 const goodPage = page({
   '@context': 'https://schema.org',
@@ -102,8 +121,8 @@ before(async () => {
   server = createServer((req, res) => {
     hits.push(req.url)
     if (req.url === '/robots.txt') {
-      res.writeHead(robotsStatus)
-      return res.end('User-agent: *\nDisallow: /secret\n')
+      res.writeHead(robotsStatus, robotsType ? { 'Content-Type': robotsType } : undefined)
+      return res.end(robotsBody ?? 'User-agent: *\nDisallow: /secret\n')
     }
     if (req.url === '/secret') return res.end('nope')
     if (req.url === '/redirect') {
@@ -155,6 +174,32 @@ test('fetcher treats a failing robots.txt as a no', async () => {
     await assert.rejects(fast().get(`${origin}/shoe-1`), /robots/)
   } finally {
     robotsStatus = 200
+  }
+})
+
+test('fetcher falls back to a restrictive policy for an HTML robots.txt response', async () => {
+  robotsType = 'text/html'
+  robotsBody = '<!DOCTYPE html>\n<html><head><title>404 Not Found</title></head><body>Not found</body></html>'
+  try {
+    const before = hits.length
+    await assert.rejects(fast().get(`${origin}/shoe-1`), /robots/)
+    // Only the robots.txt lookup may happen; the denied page must not be fetched.
+    assert.equal(hits.length, before + 1)
+    assert.equal(hits[hits.length - 1], '/robots.txt')
+  } finally {
+    robotsType = null
+    robotsBody = null
+  }
+})
+
+test('fetcher falls back to a restrictive policy for a non-plain-text robots.txt response', async () => {
+  robotsType = 'application/json'
+  robotsBody = '{"error": "not found"}'
+  try {
+    await assert.rejects(fast().get(`${origin}/shoe-1`), /robots/)
+  } finally {
+    robotsType = null
+    robotsBody = null
   }
 })
 

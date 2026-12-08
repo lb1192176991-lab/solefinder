@@ -1,4 +1,12 @@
+export function isHtmlLike(text) {
+  const head = (text || "").slice(0, 512).trimStart().toLowerCase()
+  return /^<(?:!doctype|html|head|body|title|meta|div|script|style|a\b)/.test(head)
+}
+
 export function parseRobots(text, agent) {
+  // Non-string payloads (null/undefined from broken responses) never throw;
+  // they parse as an empty policy.
+  if (typeof text !== "string") return { rules: [], delay: 0 }
   const token = agent.toLowerCase()
   const groups = []
   let current = null
